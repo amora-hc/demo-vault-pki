@@ -1,0 +1,97 @@
+# https://taskfile.dev
+version: '3'
+
+dotenv:
+  - .env
+
+tasks:
+  all:
+    cmds:
+      - task: up
+      - task: init
+      - task: status
+      - task: pki
+
+  up:
+    preconditions:
+      - test -f .env
+      - test -f docker-compose.yml
+    cmds:
+      - docker compose up -d --pull=missing
+      - sleep 5
+      - |
+        echo "Vault: http://localhost:8200"
+    silent: true
+
+  down:
+    cmds:
+      - task: stop
+
+  restart:
+    cmds:
+      - docker compose restart vault
+
+  status:
+    cmds:
+      - vault status
+
+  init:
+    cmds:
+      - ./scripts/00_vault_init.sh
+
+  unseal:
+    cmds:
+      - ./scripts/20_vault_unseal.sh
+
+  pki:
+    cmds:
+      - task: pki-rootCA
+      - task: pki-intermCA
+      - task: pki-issue
+  
+  vault-agent:
+    cmds:
+      - task: approle
+
+  pki-rootCA:
+    cmds:
+      - ./scripts/30_vault_pki_rootCA.sh
+
+  pki-intermCA:
+    cmds:
+      - ./scripts/40_vault_pki_intermCA.sh
+
+  pki-issue:
+    cmds:
+      - ./scripts/50_vault_pki_issue.sh
+
+  approle:
+    cmds:
+      - ./scripts/60_vault_approle.sh
+
+  rm:
+    aliases: ["clean"]
+    cmds:
+      - docker compose rm -sfv
+      - docker volume rm {{.STACK_NAME }}_vault-data
+      - docker volume rm {{.STACK_NAME }}_vault-logs
+    ignore_error: true
+    vars:
+      STACK_NAME:
+        sh: basename "`pwd`"
+          
+  logs-vault:
+    cmds:
+      - docker compose logs -f vault
+
+  logs:
+    cmds:
+      - docker compose logs -f
+
+  stop:
+    cmds:
+      - docker compose stop
+  ui:
+    cmds:
+      - open http://localhost:8200
+      - ./scripts/10_vault_vars.sh

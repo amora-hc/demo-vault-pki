@@ -1,0 +1,214 @@
+# https://taskfile.dev
+
+version: '3'
+
+vars:
+  VAULT_CHART_VERSION: 0.29.1
+  VSO_CHART_VERSION: 0.9.1
+
+tasks:
+  all:
+    cmds:
+      - task: k3d-create
+      - task: vault-prereqs
+      - task: vault-install
+      - task: svc-health
+      - task: vars  
+  pki:
+    cmds:
+      - task: pki-rootCA
+      - task: pki-intermCA
+      - task: pki-issue
+
+  akv-uploader:
+    cmds: 
+      - task: pki-shortTTL
+      - task: akv-uploader-auth
+      - task: akv-uploader-deploy  
+
+  kvv2-bridge:
+    cmds: 
+      - task: pki-shortTTL
+      - task: kvv2-bridge-auth
+      - task: kvv2-bridge-deploy 
+
+  k3d-create:
+    cmds:
+      - k3d cluster create vault -p "8200:30200@server:0" -p "8080:30201@server:0" --k3s-arg "--disable=traefik@server:0" --k3s-arg "--disable=servicelb@server:0" --wait
+      - sleep 3
+
+  destroy:
+    cmds:
+      - k3d cluster delete vault
+      - sleep 3
+      - docker image prune -af
+
+  vault-prereqs:
+    cmds:
+      - kubectl create ns vault
+      - kubectl create secret generic vault-license --from-file license=vault-ent/vault-license.lic -n vault
+
+  vault-install:
+    cmds:
+      - helm upgrade --install vault hashicorp/vault -n vault --values vault-ent/vault-values.yaml --set injector.enabled=true --version {{ .VAULT_CHART_VERSION }}
+      - sleep 10
+      - kubectl wait --for=jsonpath='{.status.phase}'=Running pod --all --namespace vault --timeout=2m
+      - kubectl get all -n vault
+      - kubectl exec -n vault -ti vault-0 -- vault audit enable file file_path=stdout
+      - sleep 10
+      - task: status
+
+  vault-init:
+    cmds:
+      - ./vault/10-vault-init.sh
+      - sleep 10
+
+  vault-upgrade:
+    cmds:
+      - helm upgrade vault hashicorp/vault -n vault --values vault-ent/vault-values.yaml
+      - sleep 10
+      - kubectl wait --for=jsonpath='{.status.phase}'=Running pod --all --namespace vault --timeout=1m
+      - kubectl get all -n vault
+      - task: svc-health
+
+  vault-uninstall:
+    cmds:
+      - helm uninstall vault -n vault
+      - kubectl delete pvc -n vault --all
+      - sleep 10
+
+  vault-reinstall: 
+    cmds:
+      - vault-uninstall
+      - vault-install
+
+  vault-shell:
+    cmds:
+      - kubectl exec -n vault -ti vault-0 -- /bin/sh 
+
+  status:
+    cmds:
+      - kubectl exec -n vault -ti vault-0 -- vault status
+
+  logs:
+    cmds:
+      - kubectl logs -n vault sts/vault -f
+
+  events:
+    cmds:
+      - kubectl get events --all-namespaces --sort-by='.metadata.creationTimestamp' -w
+
+  svc-health:
+    cmds:
+      - curl -s http://localhost:8200/v1/sys/health | jq
+
+  health:
+    cmds:
+      - kubectl exec -n vault -ti vault-0 -- wget -qO - http://localhost:8200/v1/sys/health
+
+  vars:
+    cmds:
+      - echo "export VAULT_ADDR=http://127.0.0.1:8200"
+      - echo "export VAULT_TOKEN=root"
+
+  pki-rootCA:
+    cmds:
+      - kubectl cp -n vault ./vault-ent/vault_pki_rootCA.sh vault-0:/tmp/vault_pki_rootCA.sh
+      - kubectl exec -n vault -ti vault-0 -- /bin/sh -c '/tmp/vault_pki_rootCA.sh'
+ 
+  pki-intermCA:
+    cmds:
+      - kubectl cp -n vault ./vault-ent/vault_pki_intermCA.sh vault-0:/tmp/vault_pki_intermCA.sh
+      - kubectl exec -n vault -ti vault-0 -- /bin/sh -c '/tmp/vault_pki_intermCA.sh'
+
+  pki-issue:
+    cmds:
+      - kubectl cp -n vault ./vault-ent/vault_pki_issue.sh vault-0:/tmp/vault_pki_issue.sh
+      - kubectl exec -n vault -ti vault-0 -- /bin/sh -c '/tmp/vault_pki_issue.sh'
+
+  pki-shortTTL:
+    cmds:
+      - kubectl cp -n vault ./vault-ent/vault_pki_shortTTL.sh vault-0:/tmp/vault_pki_shortTTL.sh
+      - kubectl exec -n vault -ti vault-0 -- /bin/sh -c '/tmp/vault_pki_shortTTL.sh'
+
+  akv-uploader-auth:
+    cmds:
+      - kubectl apply -f ./vault-ent/vault-sa.yaml
+      - sleep 5
+      - kubectl apply -f ./vault-ent/akv-uploader-sa.yaml
+      - sleep 5
+      - kubectl cp -n vault ./vault-ent/vault_auth.sh vault-0:/tmp/vault_auth.sh
+      - kubectl exec -n vault -ti vault-0 -- /bin/sh -c '/tmp/vault_auth.sh'
+
+  akv-uploader-deploy:
+    cmds:
+      - kubectl apply -f ./vault-ent/akv-uploader-script.yaml
+      - sleep 3
+      - kubectl apply -f ./vault-ent/akv-uploader-secrets.yaml
+      - sleep 3
+      - kubectl apply -f ./vault-ent/akv-uploader-deployment.yaml
+      - kubectl rollout status deployment/akv-uploader
+
+  kvv2-bridge-auth:
+    cmds:
+      - kubectl apply -f ./vault-ent/vault-sa.yaml
+      - sleep 5
+      - kubectl apply -f ./vault-ent/kvv2-bridge-sa.yaml
+      - sleep 5
+      - kubectl cp -n vault ./vault-ent/vault_kvv2.sh vault-0:/tmp/vault_kvv2.sh
+      - kubectl exec -n vault -ti vault-0 -- /bin/sh -c '/tmp/vault_kvv2.sh'
+
+  kvv2-bridge-deploy:
+    cmds:
+      - kubectl apply -f ./vault-ent/kvv2-bridge-script.yaml
+      - sleep 3
+      - kubectl apply -f ./vault-ent/kvv2-bridge-secrets.yaml
+      - sleep 3
+      - kubectl apply -f ./vault-ent/kvv2-bridge-deployment.yaml
+      - kubectl rollout status deployment/kvv2-bridge
+      - sleep 5
+      - kubectl cp -n vault ./vault-ent/vault_kvv2_sync.sh vault-0:/tmp/vault_kvv2_sync.sh
+      - |
+        kubectl get secret azure-sp-secret -o json \
+          | jq -r '.data | to_entries[] | "\(.key | ascii_downcase | gsub("-"; "_"))=\(.value|@base64d)"' \
+          > /tmp/azure.env
+        kubectl cp -n vault /tmp/azure.env vault-0:/tmp/azure.env
+        kubectl exec -n vault vault-0 -- sh -c "
+          set -a
+          . /tmp/azure.env
+          set +a
+          sh /tmp/vault_kvv2_sync.sh
+        "
+      - sleep 3
+      - kubectl apply -f ./vault-ent/kvv2-bridge-akv.yaml
+
+  nginx-auth:
+    cmds:
+      - kubectl apply -f ./vault-ent/vault-sa.yaml
+      - sleep 5
+      - kubectl apply -f ./vault-ent/nginx-sa.yaml
+      - sleep 5
+      - kubectl cp -n vault ./vault-ent/vault_auth.sh vault-0:/tmp/vault_auth.sh
+      - kubectl exec -n vault -ti vault-0 -- /bin/sh -c '/tmp/vault_auth.sh'
+
+  nginx-deploy:
+    cmds:
+      - |
+        kubectl create configmap nginx-config \
+          --from-file=./vault-ent/nginx.conf \
+          --dry-run=client -o yaml | kubectl apply -f -
+      - sleep 3
+      - kubectl apply -f ./vault-ent/nginx-deployment.yaml
+      - kubectl rollout status deployment/nginx-vault
+
+  nginx-forward:
+    cmds:
+      - kubectl port-forward deployment/nginx-vault 4443:443
+
+  nginx-certs:    
+      - | 
+        kubectl exec -it nginx-vault-57cb7f6bcb-bzbtc -c nginx -- \
+          openssl x509 -in /vault/secrets/cert.pem -noout -serial
+      - |
+        kubectl exec -it nginx-vault-57cb7f6bcb-bzbtc -c nginx -- \
+          openssl x509 -in /vault/secrets//cert.pem -noout -enddate -startdate

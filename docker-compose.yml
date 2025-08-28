@@ -1,0 +1,86 @@
+services:
+  vault:
+    image: hashicorp/vault-enterprise:1.18-ent
+    container_name: ${COMPOSE_PROJECT_NAME}_vault
+    restart: no
+    ports:
+      - "8200:8200"
+    env_file:
+      - .env # Contains VAULT_ADDR, VAULT_LICENSE
+    cap_add:
+      - IPC_LOCK
+    volumes:
+      - ./volumes/vault/raft.hcl:/vault/config/raft.hcl:ro
+      - vault-data:/vault/file  # Need this volume to fudge permissions error
+      - vault-logs:/vault/logs
+    command: server
+
+  vault-agent:
+    image: hashicorp/vault:latest
+    container_name: vault-agent
+    depends_on:
+      - vault
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: <vault_token>
+    command: agent -config=/vault/agent/agent-config.hcl
+    volumes:
+      - ./volumes/vault-agent:/vault/agent
+      - ./volumes/certs:/certs
+
+  akv-uploader:
+    build:
+      context: ./volumes/akv-uploader
+    container_name: akv-uploader
+    volumes:
+      - ./volumes/certs:/certs:ro
+    environment:
+      - AZURE_CLIENT_ID=<client_id>
+      - AZURE_CLIENT_SECRET=<client_secret>
+      - AZURE_TENANT_ID=<tenant_id>
+      - KEY_VAULT_NAME=VaultKeyVault
+      - CERT_NAME=vault-issued-cert
+
+  nginx:
+    image: nginx:latest
+    container_name: nginx
+    #depends_on:
+    #  - consul-template
+    ports:
+      - "443:443"
+    command: /bin/bash -c "nginx && while inotifywait -e close_write /certs/server.crt /certs/server.key; do nginx -s reload; done"  
+    volumes:
+      - ./volumes/nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./volumes/certs/server:/etc/nginx/certs:ro
+
+  consul-template:
+    image: hashicorp/consul-template:latest
+    container_name: consul-template
+    depends_on:
+      - vault
+      - vault-agent
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: root
+    volumes:
+      - ./volumes/consul-template:/consul-template
+      - ./volumes/certs:/certs
+    command: |
+      consul-template
+        -config="/consul-template/consul-template-config.hcl"
+
+  ubuntu-client:
+    image: ubuntu:latest
+    container_name: ubuntu-client
+    tty: true
+    command: tail -f /dev/null
+    volumes:
+      - ./volumes/certs/client:/certs:ro
+
+networks:
+  default:
+   name: docker-vault-stack
+
+volumes:
+  vault-data:
+  vault-logs:

@@ -1,0 +1,12 @@
+**/role_id
+**/secret_id
+**/*.pem
+**/*.lic
+**/token
+**/*.old
+**/*.key
+**/*.crt
+**/*.csr
+**/.env
+**/*.pfx
+**/vault-init.json

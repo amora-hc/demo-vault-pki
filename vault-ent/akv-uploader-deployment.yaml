@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: akv-uploader
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: akv-uploader
+  template:
+    metadata:
+      labels:
+        app: akv-uploader
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "nginx-role"
+        vault.hashicorp.com/agent-inject-template-cert.pem: |
+          {{ with secret "pki_short/issue/nginx" "common_name=akv0000.server.vault.com" }}
+          {{ .Data.certificate }}
+          {{ end }}
+        vault.hashicorp.com/agent-inject-template-key.pem: |
+          {{ with secret "pki_short/issue/nginx" "common_name=akv0000.server.vault.com" }}
+          {{ .Data.private_key }}
+          {{ end }}
+        vault.hashicorp.com/agent-inject-file-cert.pem: "/certs/cert.pem"
+        vault.hashicorp.com/agent-inject-file-key.pem: "/certs/key.pem"
+    spec:
+      serviceAccountName: nginx-service-account
+      containers:
+      - name: akv-uploader
+        image: mcr.microsoft.com/azure-cli
+        command: ["/bin/sh", "-c"]
+        args:
+          - |
+            while true; do
+              mkdir -p /certs || true
+              ln -sf /vault/secrets/certs/* /certs/
+              if [ -f /certs/cert.pem ] && [ -f /certs/key.pem ]; then
+                echo "Uploading cert to Azure Key Vault..."
+                sh /scripts/akv-uploader.sh
+                echo "Wiping local certs..."
+                shred -u /certs/cert.pem /certs/key.pem || true
+              fi
+              sleep 300
+            done
+        env:
+        - name: KEY_VAULT_NAME
+          value: "VaultKeyVault20250811"
+        - name: CERT_NAME
+          value: "vault-issued-cert"
+        - name: AZURE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-sp-secret
+              key: client-id
+        - name: AZURE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: azure-sp-secret
+              key: client-secret
+        - name: AZURE_TENANT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-sp-secret
+              key: tenant-id
+        volumeMounts:
+        - name: akv-scripts
+          mountPath: /scripts
+      volumes:
+      - name: akv-scripts
+        configMap:
+          name: akv-uploader-script

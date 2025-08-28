@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: akv-uploader-script
+  namespace: default
+data:
+  akv-uploader.sh: |
+    #!/bin/bash
+    set -e
+
+    CERT_FILE="/certs/cert.pem"
+    KEY_FILE="/certs/key.pem"
+    PFX_FILE="/tmp/cert.pfx"
+
+    az login --service-principal \
+      -u "$AZURE_CLIENT_ID" \
+      -p "$AZURE_CLIENT_SECRET" \
+      --tenant "$AZURE_TENANT_ID" > /dev/null
+
+    # Combine cert + key into PFX
+    openssl pkcs12 -export \
+      -out "$PFX_FILE" \
+      -inkey "$KEY_FILE" \
+      -in "$CERT_FILE" \
+      -passout pass:""
+
+    az keyvault certificate import \
+      --vault-name "$KEY_VAULT_NAME" \
+      --name "$CERT_NAME" \
+      --file "$PFX_FILE"
+
+    echo "Uploaded to AKV: $CERT_NAME"
+    rm -f "$PFX_FILE"

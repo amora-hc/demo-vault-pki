@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kvv2-bridge-akv
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kvv2-bridge-akv
+  template:
+    metadata:
+      labels:
+        app: kvv2-bridge-akv
+    spec:
+      containers:
+      - name: kvv2-bridge-akv
+        image: mcr.microsoft.com/azure-cli
+        command: ["/bin/sh", "-c"]
+        args:
+          - |
+            while true; do
+              sleep 300
+            done
+        env:
+        - name: KEY_VAULT_NAME
+          value: "VaultKeyVault20250811"
+        - name: CERT_NAME
+          value: "vault-issued-cert"
+        - name: AZURE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-sp-secret
+              key: client-id
+        - name: AZURE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: azure-sp-secret
+              key: client-secret
+        - name: AZURE_TENANT_ID
+          valueFrom:
+            secretKeyRef:
+              name: azure-sp-secret
+              key: tenant-id

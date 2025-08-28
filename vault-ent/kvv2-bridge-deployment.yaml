@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kvv2-bridge
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kvv2-bridge
+  template:
+    metadata:
+      labels:
+        app: kvv2-bridge
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "nginx-role"
+        vault.hashicorp.com/agent-inject-template-cert.pem: |
+          {{ with secret "pki_short/issue/nginx" "common_name=bridge0000.server.vault.com" }}
+          {{ .Data.certificate }}
+          {{ end }}
+        vault.hashicorp.com/agent-inject-template-key.pem: |
+          {{ with secret "pki_short/issue/nginx" "common_name=bridge0000.server.vault.com" }}
+          {{ .Data.private_key }}
+          {{ end }}
+        vault.hashicorp.com/agent-inject-file-cert.pem: "/certs/cert.pem"
+        vault.hashicorp.com/agent-inject-file-key.pem: "/certs/key.pem"
+    spec:
+      serviceAccountName: nginx-service-account
+      containers:
+      - name: kvv2-bridge
+        image: hashicorp/vault:1.18.1
+        env:
+        - name: VAULT_ADDR
+          value: "http://vault.vault.svc.cluster.local:8200"
+        command: ["/bin/sh", "-c"]
+        args:
+          - |
+            /scripts/bridge.sh
+        volumeMounts:
+        - name: bridge-script
+          mountPath: /scripts
+      volumes:
+      - name: bridge-script
+        configMap:
+          name: kvv2-bridge
+          defaultMode: 0755

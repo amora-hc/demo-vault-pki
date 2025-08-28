@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-vault
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nginx-vault
+  template:
+    metadata:
+      labels:
+        app: nginx-vault
+      annotations:
+        #vault.hashicorp.com/agent-pre-populate-only: "true"
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "nginx-role"
+        vault.hashicorp.com/agent-inject-template-cert.pem: |
+          {{ with secret "pki_short/issue/nginx" "common_name=nginx.server.vault.com" }}
+          {{ .Data.certificate }}
+          {{ end }}
+        vault.hashicorp.com/agent-inject-template-key.pem: |
+          {{ with secret "pki_short/issue/nginx" "common_name=nginx.server.vault.com" }}
+          {{ .Data.private_key }}
+          {{ end }}
+        vault.hashicorp.com/agent-inject-file-cert.pem: "/cert.pem"
+        vault.hashicorp.com/agent-inject-file-key.pem: "/key.pem"
+    spec:
+      serviceAccountName: nginx-service-account
+      containers:
+      - name: nginx
+        image: nginx
+        ports:
+        - containerPort: 443
+        volumeMounts:
+        - name: nginx-config
+          mountPath: /etc/nginx/nginx.conf
+          subPath: nginx.conf 
+      volumes:
+      - name: nginx-config
+        configMap:
+          name: nginx-config  

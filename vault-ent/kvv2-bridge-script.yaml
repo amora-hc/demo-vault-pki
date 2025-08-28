@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kvv2-bridge
+  namespace: default
+data:
+  bridge.sh: |
+    #!/bin/sh
+    set -e
+
+    CERT_FILE="/certs/cert.pem"
+    KEY_FILE="/certs/key.pem"
+    KV_PATH="kv/certs/nginx"
+
+    # Prerequisites
+    ln -sf /vault/secrets/certs /certs
+    apk add --no-cache jq
+
+    echo "[bridge] Starting KVv2 bridge loop..."
+
+    while true; do
+      # Wait until Vault Agent injects the certs
+      if [ -f /vault/secrets/certs/cert.pem ] && [ -f /vault/secrets/certs/key.pem ]; then
+        # Upload to KVv2
+        LOGIN_RESPONSE=$(vault write auth/kubernetes/login role=nginx-role jwt=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token) -format=json)
+        export VAULT_TOKEN=$(echo $LOGIN_RESPONSE | jq -r .auth.client_token)
+        echo "Vault Token: $VAULT_TOKEN"
+        echo "[bridge] Uploading cert+key to Vault KVv2 at $KV_PATH..."
+        if vault kv put "$KV_PATH" certificate=@"$CERT_FILE" private_key=@"$KEY_FILE"; then
+          echo "[bridge] Upload successful"
+        else
+          echo "[bridge] ERROR: vault kv put failed"
+        fi
+
+      else
+        echo "[bridge] Waiting for cert injection..."
+      fi
+
+      # Sleep for next check / loop
+      sleep 30
+    done
